@@ -259,6 +259,20 @@ function applyPBR(mat, set, opts) {
 async function init() {
   const glEl = $('#gl');
   if (!glEl) return;
+  /* ?2d / #2d opens the 2D portfolio directly (and skips the 3D boot):
+     the CSS hall in app.js is the 2D version — DOM doors, draggable
+     SVG walker, HTML rooms. Same query as the drivable world's ?2d
+     (3d/index.html). Before this, ?2d on the hall URL did nothing —
+     no code read the query — so it rendered the same 3D hall. */
+  try {
+    const q = (window.location.search || '').toLowerCase();
+    const h = (window.location.hash || '').toLowerCase();
+    if (/(^|[?&])2d(=|&|$)/.test(q) || h === '#2d') {
+      document.documentElement.classList.remove('hall3d');
+      document.documentElement.classList.add('csshall');
+      return;
+    }
+  } catch (e) { /* fall through to the 3D boot */ }
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -1588,11 +1602,11 @@ function bindInteraction() {
         else if (state.managers.interaction.hoveredId) state.managers.interaction.unhover(state.managers.interaction.hoveredId);
       }
     }
-    /* Do NOT check doors mid-drag: dragging the man past a door to reach
-       its neighbour must not open the door he passes (the doors are only
-       ~1.44 apart and the trigger radius is 1.2). A door opens on drop
-       (endDrag -> checkDoors(true)) or once he arrives and dwells
-       (tick -> checkDoors(false) when not dragging). */
+    /* Door checks run in the tick, off how far he actually moved
+       (see the gate at the end of tick): a drag that dwells at a
+       door opens it; a drag that passes a door quickly does not,
+       because movement resets the dwell. A door also opens on drop
+       (endDrag -> checkDoors(true)). */
   });
 
   function endDrag() {
@@ -2065,7 +2079,10 @@ function tick(dtOverride) {
     if (state.manDragging) state.manPos.lerp(state.manTarget, 0.45);
     else if (state.walking) {
       /* Hint-ordered walk: steady pace toward the target, stopping on
-         arrival. Door checks stay off while walking (see below). */
+         arrival. The door dwell keys off how far he actually moved
+         (see the gate at the end of tick), not off this flag — so
+         walking into a closed door and holding the key still opens
+         it once he is stopped at the leaf. */
       const dxz = Math.hypot(state.manTarget.x - state.manPos.x, state.manTarget.z - state.manPos.z);
       if (dxz < 0.06) state.walking = false;
       else state.manPos.lerp(state.manTarget, 0.08);
@@ -2121,6 +2138,10 @@ function tick(dtOverride) {
         if (r.blocked) { state.manTarget.copy(state.manPos); state.walking = false; }
       }
     }
+    /* How far he actually moved this tick, after collision: the door
+       dwell keys off this, not off the input flags (see the gate at
+       the end of tick — Dec 31 fix). */
+    state._movedThisTick = Math.hypot(state.manPos.x - prev.x, state.manPos.z - prev.z);
     /* Doorway transit progress (Phase 3): he has walked through the
        open doorway with collision on. The passage completes when he
        is past the wall plane (radius 10.05 — just past the leaf, well
@@ -2392,9 +2413,18 @@ function tick(dtOverride) {
   }
 
   suppressCheck();
-  /* No door checks while dragging (drop decides) or while walking on a hint
-     order (he passes other doors on the way — none may open). */
-  if (!state.manDragging && !state.walking) checkDoors(false);
+  /* Door dwell (Dec 31 fix): a door opens when the man STANDS at it
+     for 220 ms — whatever input brought him there. The old gate
+     `!manDragging && !walking` meant checkDoors never ran while the
+     visitor dwelt at a door: holding a key into the leaf re-arms
+     `walking` on every tick, and holding a drag keeps `manDragging`
+     true, so no door ever opened live (the sims never ran this gate
+     — tick-door-sim-test.js K1 proves it: checkDoors ran 0x in 8 s
+     with a key held). The dwell itself is the guard against doors he
+     merely passes: he must stand within 1.2 m of the SAME door for
+     220 ms, and any real movement resets the dwell. */
+  if (state.man && (state._movedThisTick || 0) < 0.01) checkDoors(false);
+  else if (state.man) state.dwellKey = null;
   updateOverlays();
   if (!state.noRender) state.renderer.render(state.scene, state.camera);
 }
