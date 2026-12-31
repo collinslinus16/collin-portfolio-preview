@@ -178,6 +178,29 @@ function bail(msg, err) {
   document.documentElement.classList.add('csshall');
 }
 
+/* D-6.3: one cached canvas rect for every projection. The canvas is
+   position:fixed inset:0, so its rect only changes on resize (which
+   refreshes the cache in layoutCamera) — but screenPos/setNDC were
+   reading it live on every call: ~12x per pointermove (setNDC +
+   snapR + 10 door-snap projections) and ~40x per tick during a drag
+   (chip projections + visibleDoors + overlap check). Each live read
+   after a chip left/top write forced a synchronous layout; on a
+   phone that storm starved rAF and desynced the DOM chip layer
+   from the canvas — the whole page shook and the scene
+   ghosted/doubled while dragging ("two images shaking"). The
+   laptop was fine: no portrait chips, and desktop layout is far
+   cheaper. The cache is refreshed once per frame at the top of
+   tick and on every resize; the fallback live-reads only before
+   the first frame. */
+function canvasRect() {
+  if (state._canvasRect) return state._canvasRect;
+  if (state.renderer) return state.renderer.domElement.getBoundingClientRect();
+  return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+}
+function refreshCanvasRect() {
+  if (state.renderer) state._canvasRect = state.renderer.domElement.getBoundingClientRect();
+}
+
 /* ---------------- texture helpers ---------------- */
 const texLoader = new THREE.TextureLoader();
 function loadTex(url, srgb) {
@@ -415,10 +438,11 @@ async function init() {
   document.documentElement.classList.add('hall3d');
   renderer.setAnimationLoop(tick);
   window.__hall3d = state;
-  /* Test helper: project a world point to page pixels. */
+  /* Test helper: project a world point to page pixels. Uses the
+     cached canvas rect (D-6.3) — never a live read per call. */
   state.screenPos = (x, y, z) => {
     const v = new THREE.Vector3(x, y, z).project(state.camera);
-    const r = renderer.domElement.getBoundingClientRect();
+    const r = canvasRect();
     return {
       x: (v.x * 0.5 + 0.5) * r.width + r.left,
       y: (-v.y * 0.5 + 0.5) * r.height + r.top,
@@ -953,7 +977,13 @@ function updateOverlays() {
      nearest door changes, the man has moved more than 5 cm, the camera
      has moved more than 1 cm, a camera animation is running, or a
      resize/orientation/room change dirtied them — never every frame.
-     The per-frame getBoundingClientRect() calls were the phone flash. */
+     The per-frame getBoundingClientRect() calls were the phone flash.
+     D-6.3: the throttle was defeated during a drag (the man/camera
+     pass the thresholds every frame), and setWalkTarget still read
+     the rect ~12x per pointermove — so the flash lived on. Now every
+     projection reads one cached rect (see canvasRect), chips move by
+     transform, and the overlap check runs only when the shown set
+     changes: zero layout reads per drag frame. */
   const nearestGate = nearestDoor();
   const nearestGateKey = nearestGate ? nearestGate.key : null;
   const manMoved = Math.hypot(state.manPos.x - state._chipManX, state.manPos.z - state._chipManZ);
@@ -982,27 +1012,41 @@ function updateOverlays() {
         return;
       }
       chip.el.style.display = 'block';
-      chip.el.style.left = sp.x + 'px';
-      chip.el.style.top = sp.y + 'px';
+      /* D-6.3: position with transform, not left/top — a transform
+         write is compositor-only and never dirties layout, so no
+         later rect read in this frame can force a sync layout.
+         (The -50% centring from .door-chip is folded in here,
+         because an inline transform overrides the stylesheet's.) */
+      chip.el.style.transform = 'translate3d(' + sp.x + 'px,' + sp.y + 'px,0) translate(-50%,-50%)';
       shown.push({ key: d.key, el: chip.el, x: sp.x });
     });
     /* Overlap check, loud: warn when adjacent chips clear by < 4 px.
        Door 06's two-line chip is relaxed (D-10): ~5 px/side overhang
        allowed, so its pairs only fail on actual overlap.
        Use visual bounds: getBoundingClientRect accounts for the
-       translate(-50%,-50%) centring; offsetLeft/offsetWidth do not. */
-    let overlap = false;
-    for (let i = 0; i + 1 < shown.length; i++) {
-      const a = shown[i], b = shown[i + 1];
-      const aR = a.el.getBoundingClientRect();
-      const bR = b.el.getBoundingClientRect();
-      const clearance = bR.left - aR.right;
-      const involves06 = a.key === 'internship' || b.key === 'internship';
-      const limit = involves06 ? 0 : 4;
-      if (clearance < limit) {
-        overlap = true;
-        console.warn('[hall3d] CHIP OVERLAP: "' + a.key + '" and "' + b.key +
-          '" clear by ' + clearance.toFixed(1) + ' px (limit ' + limit + ' px)');
+       translate(-50%,-50%) centring; offsetLeft/offsetWidth do not.
+       D-6.3: this runs only when the SET of shown chips changes —
+       measuring every frame during a drag forced a sync layout per
+       chip pair, the other half of the phone flash; the set rarely
+       changes while dragging, and positions alone never create an
+       overlap that was not there a frame ago. */
+    const shownKeys = shown.map((s) => s.key).join(',');
+    let overlap = state.chipOverlap || false;
+    if (shownKeys !== state._chipShownKeys) {
+      state._chipShownKeys = shownKeys;
+      overlap = false;
+      for (let i = 0; i + 1 < shown.length; i++) {
+        const a = shown[i], b = shown[i + 1];
+        const aR = a.el.getBoundingClientRect();
+        const bR = b.el.getBoundingClientRect();
+        const clearance = bR.left - aR.right;
+        const involves06 = a.key === 'internship' || b.key === 'internship';
+        const limit = involves06 ? 0 : 4;
+        if (clearance < limit) {
+          overlap = true;
+          console.warn('[hall3d] CHIP OVERLAP: "' + a.key + '" and "' + b.key +
+            '" clear by ' + clearance.toFixed(1) + ' px (limit ' + limit + ' px)');
+        }
       }
     }
     state.chipOverlap = overlap;
@@ -1035,8 +1079,8 @@ function updateOverlays() {
     const sp = state.screenPos(CHAIN_HIT.x, 3.9, CHAIN_HIT.z);
     if (!sp.behind && sp.x > 0 && sp.x < vw && sp.y > 0 && sp.y < vh) {
       pull.hidden = false;
-      pull.style.left = clamp(sp.x + 34, 8, vw - 60) + 'px';
-      pull.style.top = clamp(sp.y - 6, 8, vh - 20) + 'px';
+      /* D-6.3: transform, not left/top — compositor-only, no layout. */
+      pull.style.transform = 'translate3d(' + clamp(sp.x + 34, 8, vw - 60) + 'px,' + clamp(sp.y - 6, 8, vh - 20) + 'px,0)';
     } else {
       pull.hidden = true;
     }
@@ -1078,6 +1122,7 @@ function layoutCamera(initial) {
   cam.fov = inRoom() ? (portrait ? ROOM_FOV_MOB : ROOM_FOV_DESK) : (portrait ? MOB_FOV : DESK_FOV);
   cam.updateProjectionMatrix();
   state.renderer.setSize(w, h);
+  refreshCanvasRect(); /* D-6.3: the rect changed with the resize */
   if (initial || (!state.opening && !state.camAnim && !state.worldOpen && !state.lastRoomKey)) {
     if (portrait) {
       if (!state.panHold) state.camX = followCamX();
@@ -1395,7 +1440,7 @@ function bindInteraction() {
   state.chainHit = chainHit;
 
   function setNDC(e) {
-    const r = el.getBoundingClientRect();
+    const r = canvasRect(); /* D-6.3: cached rect, not a live read per move */
     ndc.x = ((e.clientX - r.left) / r.width) * 2 - 1;
     ndc.y = -((e.clientY - r.top) / r.height) * 2 + 1;
   }
@@ -1438,7 +1483,7 @@ function bindInteraction() {
       unlockCheck();
       return;
     }
-    const rect = state.renderer.domElement.getBoundingClientRect();
+    const rect = canvasRect(); /* D-6.3: cached rect, not a live read per move */
     const snapR = Math.max(30, rect.width * 0.06);
     let snapDoor = null, snapD = snapR;
     for (const d of state.doors) {
@@ -2052,6 +2097,7 @@ function startRoomPoll() {
 /* ---------------- animation loop ---------------- */
 function tick(dtOverride) {
   const dt = dtOverride !== undefined ? dtOverride : Math.min(state.clock.getDelta(), 0.05);
+  refreshCanvasRect(); /* D-6.3: one rect read per frame for every projection */
   state.elapsed = (state.elapsed || 0) + dt; /* accumulated time for room onTick bobbing */
   if (!state.camLook) state.camLook = new THREE.Vector3().copy(CAM_LOOK);
 
