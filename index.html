@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f4ec">
+<meta name="description" content="Collin Linus Bachwa — Computer Systems Technician student, developer, tech creator. Walk the stick man through ten doors: journey, 3D world, AI making, coursework, grades, internships, contact, playable resume, GitHub, and my brain.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Collin Linus Bachwa — Developer">
+<meta property="og:description" content="A clean front page, a coded stick man, and ten doors. Drag him to a door and he opens it himself.">
+<title>Collin Linus Bachwa — Developer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317150f'/%3E%3Ctext x='16' y='22' font-size='18' font-family='monospace' fill='%239be9a8' text-anchor='middle'%3EC%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Condensed:wght@700&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script type="importmap">
+{"imports": {
+  "three": "./vendor/three.module.js",
+  "three/addons/": "./vendor/addons/"
+}}
+</script>
+</head>
+<body>
+<div id="stage">
+  <!-- First paint: a single loading line on a flat colour. The flat CSS hall
+       below stays hidden until WebGL fails (then bail() shows it); the 3D
+       canvas fades in once it has drawn its first real frame. -->
+  <div id="hallLoading" role="status">Entering the hall</div>
+  <!-- Asset failure retry (Phase 3, AssetManager): shown only when a
+       room asset fails to load. A sibling of #hallLoading, not inside
+       it — the manager replaces the loading line's text, which would
+       wipe a child button. -->
+  <button id="loadRetry" type="button" hidden>Try again</button>
+  <div id="gl" aria-hidden="true"></div>
+  <div class="wall"></div>
+
+  <!-- curved asphalt road, bottom-left toward the doors -->
+  <svg id="roadSvg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <pattern id="asphaltPat" patternUnits="userSpaceOnUse" width="16" height="16">
+        <!-- No href here on purpose (Phase 1 load pass): app.js sets it
+             only if the flat CSS hall is ever shown, so the 1.33 MB
+             asphalt image never loads on the WebGL path. -->
+        <image width="16" height="16" preserveAspectRatio="none"></image>
+      </pattern>
+    </defs>
+    <path d="M-2,102 C10,88 24,72 36,62 C41,57 46,53 50,51 C48,62 42,76 34,88 C30,94 26,98 22,102 Z" fill="url(#asphaltPat)"></path>
+    <path d="M-2,102 C10,88 24,72 36,62 C41,57 46,53 50,51" fill="none" stroke="#cfc9bd" stroke-width="1.6" stroke-dasharray="5 2.4" vector-effect="non-scaling-stroke"></path>
+    <path d="M50,51 C48,62 42,76 34,88 C30,94 26,98 22,102" fill="none" stroke="#cfc9bd" stroke-width="1.6" stroke-dasharray="5 2.4" vector-effect="non-scaling-stroke"></path>
+    <path d="M8,100 C16,84 26,68 36,58 C40,54 45,51 48,50" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="1" stroke-dasharray="6 5" vector-effect="non-scaling-stroke"></path>
+  </svg>
+
+  <div id="arc" aria-hidden="false"></div>
+
+  <!-- the stick man: bare SVG, no box, no outline, no background — ever -->
+  <div id="walker" role="img" aria-label="A little stick man. Drag him to a door and he opens it.">
+    <svg viewBox="0 0 60 120" aria-hidden="true">
+      <rect class="hit" x="0" y="0" width="60" height="120"></rect>
+      <g class="flipwrap"><g class="bob"><g class="fig">
+        <circle cx="30" cy="14" r="12"></circle>
+        <path d="M30,26 L30,62"></path>
+        <g class="limb arm-l"><path d="M30,32 L18,52"></path></g>
+        <g class="limb arm-r"><path d="M30,32 L42,52"></path></g>
+        <g class="limb leg-l"><path d="M30,62 L22,88 L18,112"></path></g>
+        <g class="limb leg-r"><path d="M30,62 L38,88 L42,112"></path></g>
+      </g></g></g>
+    </svg>
+  </div>
+
+  <header class="intro">
+    <p class="name">COLLIN LINUS BACHWA</p>
+    <p class="subline">Computer Systems Technician • Toronto • Class of '28 • GPA 3.76</p>
+    <p class="kicker">hey, welcome in —</p>
+    <h1 class="iam">I&rsquo;m Collin,<br><span class="dev">a developer.</span></h1>
+    <p class="sub">Computer Systems Technician student in Toronto. Explore my work through the ten doors ahead — drag the little stick man to a door.</p>
+    <p class="mobile-drag">Drag the stick man to a door.</p>
+  </header>
+
+  <!-- mobile hall overlays (3D hall only): HTML door label chips, projected
+       over each visible door's plaque, plus more-doors hints at the edges -->
+  <div id="doorChips" aria-hidden="true"></div>
+  <!-- Keyboard door-select focus label (Phase 3, D-16): the focused
+       door's name, shown over its plaque until Enter walks him there. -->
+  <div id="doorFocus" aria-live="polite" hidden></div>
+  <div id="moreHints">
+    <button id="hintLeft" type="button" hidden></button>
+    <button id="hintRight" type="button" hidden></button>
+  </div>
+  <div id="pullHint" hidden>PULL</div>
+
+  <!-- hanging bulb: real string, real pull -->
+  <div id="bulb" aria-label="Pull the chain to switch the light">
+    <div class="cord"></div>
+    <div class="socket"></div>
+    <svg class="glass" viewBox="0 0 74 96" aria-hidden="true">
+      <path class="bulb-glass" d="M37,10 C22,10 14,24 14,38 C14,52 22,60 26,68 C29,74 30,78 30,84 L44,84 C44,78 45,74 48,68 C52,60 60,52 60,38 C60,24 52,10 37,10 Z"></path>
+      <path class="filament" d="M30,44 C30,54 34,58 37,58 C40,58 44,54 44,44 M33,58 L33,66 M41,58 L41,66 M30,66 L44,66"></path>
+    </svg>
+    <svg class="chain" viewBox="0 0 20 78" aria-hidden="true">
+      <circle cx="10" cy="6" r="3"></circle><circle cx="10" cy="15" r="3"></circle>
+      <circle cx="10" cy="24" r="3"></circle><circle cx="10" cy="33" r="3"></circle>
+      <circle cx="10" cy="42" r="3"></circle><circle cx="10" cy="51" r="3"></circle>
+      <circle class="ball" cx="10" cy="66" r="5.5"></circle>
+    </svg>
+    <p class="pullhint">PULL</p>
+  </div>
+
+  <div class="pills">
+    <span class="pill">GPA 3.76 / 4.0</span>
+    <span class="pill">Class of 2028</span>
+  </div>
+
+  <div id="darkness" aria-hidden="true"></div>
+</div>
+
+<!-- Plain recruiter fallback row: always in the HTML, one quiet text line
+     under the world — Email · PDF · Experience. Visible with or without
+     WebGL, and if the drag glitches. Not a second design. -->
+<nav id="fallbackRow" aria-label="Quick links">
+  <a href="mailto:collinslinus16@gmail.com">Email</a> · <a href="resume.pdf" target="_blank" rel="noopener">PDF</a> · <a href="#" id="fallbackExperience">Experience</a>
+</nav>
+
+<!-- The live drivable 3D world, entered through the 3D door. The iframe loads
+     only when the door is first opened. -->
+<div id="world3d" aria-hidden="true">
+  <iframe id="world3dFrame" title="The drivable 3D world" allow="autoplay; fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock allow-popups"></iframe>
+  <!-- Dark veil over the iframe until 3d/ paints (Phase 1, D-18): an
+       iframe document is blank white before its first paint. -->
+  <div id="world3dVeil" hidden>Loading the 3D world…</div>
+  <button id="world3dBack">&larr; Back to the Hall</button>
+  <p id="world3dNote" hidden>The 3D world did not load. <a href="3d/" target="_blank" rel="noopener">Open it directly &nearr;</a></p>
+</div>
+
+<!-- The Coursework 3D room (Step 4): a real Three.js room behind the
+     Coursework door — never the .room panel below. Tap a workstation to
+     read its bench card; walk back out the door (or use the button) to
+     return to the hall. The .room panel below stays as the CSS-hall
+     fallback (no WebGL) and as the copy source for the bench cards. -->
+<button id="cwBack" type="button">&larr; Back to the Hall</button>
+<div id="cwPanel" role="dialog" aria-label="Workstation">
+  <div class="room-card cw-card">
+    <h2 id="cwTitle"></h2>
+    <div id="cwBody"></div>
+    <button id="cwClose" type="button">&larr; Back to the benches</button>
+  </div>
+</div>
+
+<!-- No src, preload="none" (Phase 1, D-08/E8): the Brain preview is
+     requested only when the visitor enters the Brain room or presses
+     Play (app.js ensureBrainSrc). Nothing audio loads with the hall. -->
+<audio id="brainAudio" loop preload="none"></audio>
+
+<!-- ================= 1 · My Journey So Far — living transit map ================= -->
+<section class="room" data-room="journey">
+  <div class="room-bg" style="background-image:url('assets/door-inside-gallery-hallway.jpg')"></div>
+  <div class="room-frame"></div>
+  <div class="room-tag">~/journey</div>
+  <div class="room-body">
+    <div class="room-card">
+      <h2><span class="path">~/journey</span>My Journey So Far</h2>
+      <p>A living transit map — one line, from Dar es Salaam to Toronto. Tap any station to see what I picked up there.</p>
+      <div class="transit">
+        <div class="t-track"><span class="t-fill" id="tFill"></span></div>
+        <div class="t-stations" id="tStations"></div>
+      </div>
+      <div class="t-artifact" id="journeyArtifact"></div>
+    </div>
+  </div>
+  <div class="room-man"></div>
+  <button class="cdback">&larr; cd .. &middot; Back to the Hall</button>
+</section>
+
+<!-- ================= 2 · 3D — the drivable world, intact ================= -->
+<section class="room" data-room="3d">
+  <div class="room-bg" style="background-image:url('assets/door-inside-coastal-road.jpg')"></div>
+  <div class="room-frame"></div>
+  <div class="room-tag">~/3d</div>
+  <div class="room-body">
+    <div class="room-card">
+      <h2><span class="path">~/3d</span>The Drivable 3D World</h2>
+      <p>My first portfolio — a whole island you drive around in a car. A Toronto layer with missions, and a 2D fallback for any device.</p>
+      <!-- data-src on purpose (Phase 1 load pass): app.js sets src only
+           when this room opens, so the 1.42 MB poster never loads with
+           the hall. -->
+      <img data-src="assets/pyramid-poster.jpg" alt="A screenshot from inside the drivable 3D world" style="border-radius:12px;margin-top:18px">
+      <p style="font-size:13px;color:#cfc9b8">Straight from the 3D world — a screenshot from inside it.</p>
+      <div class="cards">
+        <div class="card"><h3>🕹️ SpiderBall prototype</h3><p>A ball game inside the 3D world — find it on the island and bounce it around.</p></div>
+        <div class="card"><h3>🚗 The drive</h3><p>Steering wheel, missions, a Christmas tree with gift cards — and it all runs in the browser.</p></div>
+      </div>
+      <a class="btn" href="3d/">▶ Play the 3D world</a>
+      <a class="btn ghost" href="https://github.com/collinslinus16/collin-portfolio" target="_blank" rel="noopener">Inspect the code ↗</a>
+    </div>
+  </div>
+  <div class="room-man"></div>
+  <button class="cdback">&larr; cd .. &middot; Back to the Hall</button>
+</section>
+
+<!-- ================= 3 · AI Making — demo arcade ================= -->
+<section class="room" data-room="ai">
+  <div class="room-bg" style="background-image:url('assets/door-inside-maker-lab.jpg')"></div>
+  <div class="room-frame"></div>
+  <div class="room-tag">~/ai-making</div>
+  <div class="room-body">
+    <div class="room-card">
+      <h2><span class="path">~/ai-making</span>AI Making — the Demo Arcade</h2>
+      <p>Don&rsquo;t just read about my projects — poke them. Four benches, all hands-on.</p>
+    </div>
+
+    <div class="room-card bench">
+      <h2>CALEL AI — mini bench</h2>
+      <p>Ask CALEL a starter question. <span style="color:#9be9a8">Scripted demo — these answers are canned, not a live chat.</span></p>
+      <div class="calel-q">
+        <button data-q="what">What is CALEL AI?</button>
+        <button data-q="atlas">What is ATLAS?</button>
+        <button data-q="build">What can you build?</button>
+      </div>
+      <div class="calel-a" id="calelA">Tap a question above and CALEL answers right here.</div>
+    </div>
+
+    <div class="room-card bench">
+      <h2>ATLAS — size vs speed</h2>
+      <p>ATLAS runs AI models on my own machine with Ollama. Drag the slider: smaller models are faster and lighter, bigger ones think deeper and need more power.</p>
+      <input type="range" id="atlasSlider" min="0" max="100" value="35" aria-label="Model size versus speed">
+      <p class="atlas-read" id="atlasRead">Smaller model — faster answers, lighter on the machine, runs anywhere.</p>
+    </div>
+
+    <div class="room-card bench">
+      <h2>Hand Figure Filter — camera bench</h2>
+      <p>25 filters, Wanda-Chaos first. Turn the camera on and try one — your camera stays on your device, nothing is recorded or sent anywhere.</p>
+      <div class="hf-row">
+        <button class="btn" id="hfToggle">Turn camera on</button>
+        <button class="chip" data-filter="wanda">Wanda-Chaos</button>
+        <button class="chip" data-filter="marvel">Marvel</button>
+        <button class="chip" data-filter="none">No filter</button>
+      </div>
+      <video id="hfVideo" autoplay muted playsinline style="display:none"></video>
+      <div class="hf-demo" id="hfDemo" aria-hidden="true">
+        <svg viewBox="0 0 120 120"><g stroke="#9be9a8" stroke-width="4" fill="none" stroke-linecap="round"><circle cx="60" cy="72" r="20"></circle><path d="M60,52 L60,26 M44,60 L30,38 M52,54 L44,28 M68,54 L76,28 M76,60 L90,38"></path></g></svg>
+        <span>Camera off — this is the idea. Turn it on to try it live.</span>
+      </div>
+      <p class="hf-note" id="hfNote"></p>
+    </div>
+
+    <div class="room-card bench">
+      <h2>Angel Collection — micro-storefront</h2>
+      <p>The online shop I built for my mum&rsquo;s boutique in Dar es Salaam. Tap a dress to open the real shop.</p>
+      <div class="shop-rows">
+        <a class="shop-row" href="https://angelcollection.github.io/" target="_blank" rel="noopener"><b>Gauni la kahawia la jioni</b><span>Brown evening gown · TZS 600,000</span></a>
+        <a class="shop-row" href="https://angelcollection.github.io/" target="_blank" rel="noopener"><b>Gauni jeusi la ruffles</b><span>Black ruffles gown · TZS 525,000</span></a>
+      </div>
+      <a class="btn" href="https://angelcollection.github.io/" target="_blank" rel="noopener">Shop the full collection ↗</a>
+    </div>
+  </div>
+  <div class="room-man"></div>
+  <button class="cdback">&larr; cd .. &middot; Back to the Hall</button>
+</section>
+
+<!-- ================= 4 · Coursework — tactile lab desk ================= -->
+<section class="room" data-room="coursework">
+  <div class="room-bg" style="background:linear-gradient(160deg,#20261f,#141a16 60%,#0f130f)"></div>
+  <div class="room-frame"></div>
+  <div class="room-tag">~/coursework</div>
+  <div class="room-body">
+    <div class="room-card">
+      <h2><span class="path">~/coursework</span>The Lab Desk</h2>
+      <p>A technician&rsquo;s workbench, not a syllabus list. Everything here is something I actually do.</p>
+    </div>
+
+    <div class="room-card bench">
+      <h2>Networks — mini topology</h2>
+      <svg class="topo" viewBox="0 0 640 220" role="img" aria-label="Network topology: internet, router, switch, two computers and a printer">
+        <g stroke="#9be9a8" stroke-width="2" fill="none">
+          <path d="M280,42 L280,86 M280,116 L120,150 M280,116 L280,150 M280,116 L440,150 M488,165 L540,165"></path>
+        </g>
+        <g font-family="ui-monospace,monospace" font-size="12" fill="#f4f1e8" text-anchor="middle">
+          <rect x="232" y="14" width="96" height="30" rx="8" fill="#2c4632" stroke="#9be9a8"></rect><text x="280" y="33">Internet</text>
+          <rect x="232" y="86" width="96" height="30" rx="8" fill="#2c4632" stroke="#9be9a8"></rect><text x="280" y="105">Router</text>
+          <rect x="72" y="150" width="96" height="30" rx="8" fill="#22331f" stroke="#7dd3a8"></rect><text x="120" y="169">PC 1</text>
+          <rect x="232" y="150" width="96" height="30" rx="8" fill="#22331f" stroke="#7dd3a8"></rect><text x="280" y="169">PC 2</text>
+          <rect x="392" y="150" width="96" height="30" rx="8" fill="#22331f" stroke="#7dd3a8"></rect><text x="440" y="169">Switch</text>
+          <rect x="540" y="150" width="88" height="30" rx="8" fill="#22331f" stroke="#7dd3a8"></rect><text x="584" y="169">Printer</text>
+        </g>
+        <g fill="#9be9a8"><circle cx="280" cy="86" r="4"></circle><circle cx="280" cy="42" r="4"></circle></g>
+      </svg>
+      <p>Router, switch, two workstations and a printer — the shape of every small network I&rsquo;ve built in the lab.</p>
+    </div>
+
+    <div class="room-card bench">
+      <h2>Linux — try the terminal</h2>
+      <p>Type a command, or tap one. A JavaScript simulation with canned commands — not a real shell.</p>
+      <div class="terminal">
+        <div class="term-out" id="termOut"><div><span class="term-prompt">collin@portfolio:~$</span> <span style="color:#cfc9b8">type ls, whoami or cat skills.txt — or tap a button below.</span></div></div>
+        <div class="term-line"><span class="term-prompt">collin@portfolio:~$</span><input id="termIn" type="text" placeholder="ls" autocomplete="off" spellcheck="false" aria-label="Terminal command"></div>
+      </div>
+      <div class="term-btns">
+        <button data-cmd="ls">ls</button><button data-cmd="whoami">whoami</button>
+        <button data-cmd="cat skills.txt">cat skills.txt</button><button data-cmd="pwd">pwd</button>
+      </div>
+    </div>
+
+    <div class="room-card bench">
+      <h2>COMP 1238 — SQL preview</h2>
+      <p>Introduction to Data Management. One query, real results from my Fall 2026 grades.</p>
+      <pre class="code">SELECT course, grade
+FROM fall_2026
+WHERE grade &gt;= 'A'
+ORDER BY grade;</pre>
+      <table class="grades">
+        <tr><th>COURSE</th><th>GRADE</th></tr>
+        <tr><td>COMM 2000</td><td class="g">A+</td></tr>
+        <tr><td>COMP 1234</td><td class="g">A</td></tr>
+        <tr><td>MATH 1162</td><td class="g">A</td></tr>
+        <tr><td>COMP 1238</td><td class="g">A</td></tr>
+        <tr><td>COMP 1151</td><td class="g">A−</td></tr>
+      </table>
+    </div>
+
+    <div class="room-card bench">
+      <h2>COMP 1234 — live code</h2>
+      <p>Introduction to Web Development. The snippet below is from this very site&rsquo;s own code — the protractor arc that places the ten doors (app.js, layout()).</p>
+      <pre class="code"><span class="c-k">const</span> t = i / <span class="c-n">9</span>; <span class="c-c">// 0 → 1 across the hall</span>
+<span class="c-k">const</span> edge = Math.<span class="c-f">pow</span>(<span class="c-n">2</span> * t - <span class="c-n">1</span>, <span class="c-n">2</span>); <span class="c-c">// 0 middle, 1 at the ends</span>
+<span class="c-k">const</span> scale = <span class="c-n">1</span> - <span class="c-n">0.22</span> * edge; <span class="c-c">// middle doors biggest</span></pre>
+      <p style="margin-top:14px">An earlier version of this panel also showed a dragMan snippet and claimed both snippets were from this site&rsquo;s code. dragMan does not exist in the current app.js, so it is not shown here.</p>
+    </div>
+  </div>
+  <div class="room-man"></div>
+  <button class="cdback">&larr; cd .. &middot; Back to the Hall</button>
+</section>
+
+<!-- ================= 5 · Academic — transcript wall ================= -->
+<section class="room" data-room="academic">
+  <div class="room-bg" style="background:linear-gradient(160deg,#1c2b22,#121a14 60%,#0d120d)"></div>
+  <div class="room-frame"></div>
+  <div class="room-tag">~/academic</div>
+  <div class="room-body">
+    <div class="room-card">
+      <h2><span class="path">~/academic</span>The Transcript Wall</h2>
+      <p class="gpa-big">3.76 <small>/ 4.0</small></p>
+      <p>Fall 2026. Hover any course — its grade lights up with the skill it unlocked.</p>
+      <div class="term-toggle" role="tablist" aria-label="Term">
+        <button class="term-btn active" data-term="fall">Fall 2026</button>
+        <button class="term-btn" data-term="winter">Winter 2027</button>
+        <button class="term-btn" data-term="road">Road to April 2028</button>
+      </div>
+
+      <div class="term-panel active" data-term="fall">
+        <table class="grades">
+          <tr><th>COURSE</th><th>TITLE</th><th>GRADE</th><th>SKILL IT UNLOCKED</th></tr>
+          <tbody id="fallRows"></tbody>
+        </table>
+      </div>
+
+      <div class="term-panel" data-term="winter">
+        <p style="margin-top:16px">In progress · Jan–Apr 2027. Six courses, no grades yet — check back in April.</p>
+        <table class="grades">
+          <tr><th>COURSE</th><th>STATUS</th></tr>
+          <tbody id="winterRows"></tbody>
+        </table>
+      </div>
+
+      <div class="term-panel" data-term="road">
+        <div class="tl" style="margin-top:18px">
+          <div class="beat"><span class="dot"></span><div><b>Winter 2027 — now</b><span>Six courses in progress, Jan–Apr 2027.</span></div></div>
+          <div class="beat"><span class="dot"></span><div><b>Year 2 — Fall 2027 to Winter 2028</b><span>Second year of Computer Systems Technician.</span></div></div>
+          <div class="beat"><span class="dot"></span><div><b>Finish — April 2028</b><span>Graduate, Class of 2028.</span></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="room-man"></div>
+  <button class="cdback">&larr; cd .. &middot; Back to the Hall</button>
+</section>
+
+<!-- ================= 6 · Experience & Opportunities — Role Fit switcher (first live prototype) ================= -->
+<section class="room" data-room="internship">
+  <div class="room-bg" style="background:linear-gradient(160deg,#f2ede0,#e9e2cf 60%,#ddd3b8)"></div>
+  <div class="room-frame"></div>
+  <div class="room-tag">~/internship</div>
+  <div class="room-body">
+    <div class="room-card" style="background:rgba(24,22,16,.86)">
+      <h2><span class="path">~/internship</span>Experience &amp; Opportunities</h2>
+      <p>Summer 2027 · full-time · Toronto. Pick the role you&rsquo;re hiring for and I&rsquo;ll show you exactly how I fit.</p>
+      <div class="role-switch" role="tablist" aria-label="Role">
+        <button class="role-btn active" data-role="support">IT Support</button>
+        <button class="role-btn" data-role="cloud">Cloud &amp; Systems</button>
+        <button class="role-btn" data-role="cyber">Cybersecurity</button>
+        <button class="role-btn" data-role="web">Web &amp; Full-Stack</button>
+      </div>
+
+      <div class="role-panel active" data-role="support">
+        <h3>Why I fit IT Support</h3>
+        <ul>
+          <li><b>IT Essentials (COMP 1151, A−)</b> — hardware, operating systems, troubleshooting.</li>
+          <li><b>Welcome Desk Student Ambassador</b> — helping people face to face, every day.</li>
+          <li><b>Communicating Across Contexts (COMM 2000, A+)</b> — patient, clear, professional with users.</li>
+        </ul>
+        <p><b>Projects:</b> this portfolio · Angel Collection shop support.</p>
+      </div>
+      <div class="role-panel" data-role="cloud">
+        <h3>Why I fit Cloud &amp; Systems</h3>
+        <ul>
+          <li><b>Fundamentals of Computing Logic (COMP 1236)</b> — logic, debugging, algorithms.</li>
+          <li><b>ATLAS</b> — local AI models running on my own machine with Ollama.</li>
+          <li><b>Networks</b> — topology, switching, hands-on lab work.</li>
+        </ul>
+        <p><b>Projects:</b> ATLAS · CALEL AI.</p>
+      </div>
+      <div class="role-panel" data-role="cyber">
+        <h3>Why I fit Cybersecurity</h3>
+        <ul>
+          <li><b>RBC Cyber Security Analyst</b> — application submitted for Summer 2027.</li>
+          <li><b>Fundamentals of Computing Logic</b> — the careful thinking security work needs.</li>
+          <li><b>Careful, exact, honest</b> about what I can prove — and what I can&rsquo;t yet.</li>
+        </ul>
+        <p><b>Projects:</b> ATLAS — local and private by design.</p>
+      </div>
+      <div class="role-panel" data-role="web">
+        <h3>Why I fit Web &amp; Full-Stack</h3>
+        <ul>
+          <li><b>Introduction to Web Development (COMP 1234, A)</b> — HTML, CSS, JavaScript.</li>
+          <li><b>Built this portfolio and the Angel Collection shop end to end</b> — design, code, deploy.</li>
+          <li><b>Introduction to Data Management (COMP 1238, A)</b> — SQL and databases.</li>
+        </ul>
+        <p><b>Projects:</b> this portfolio · Angel Collection shop · the 3D world.</p>
+      </div>
+
+      <p style="margin-top:18px"><b>Availability:</b> May–Aug 2027 · full-time · Toronto</p>
+      <a class="btn" href="mailto:collinslinus16@gmail.com">Email me</a>
+      <a class="btn ghost" href="resume.pdf" target="_blank" rel="noopener">Resume (PDF)</a>
+      <a class="btn ghost" href="mailto:collinslinus16@gmail.com?subject=Interview%20%E2%80%94%20Summer%202027&amp;body=Hi%20Collin%2C%0A%0AI%27d%20like%20to%20book%20a%20time%20to%20talk%20about%20the%20Summer%202027%20internship.%0A%0AThanks%2C">Book a time</a>
+    </div>
+  </div>
+  <div class="room-man"></div>
+  <button class="cdback">&larr; cd .. &middot; Back to the Hall</button>
+</section>
+
+<!-- ================= 7 · Contact — the pegboard ================= -->
+<section class="room" data-room="contact">
+  <div class="room-bg pegboard"></div>
+  <div class="room-frame"></div>
+  <div class="room-tag">~/contact</div>
+  <div class="room-body">
+    <div class="room-card">
+      <h2><span class="path">~/contact</span>Contact — the Pegboard</h2>
+      <p>Everything is mounted here like brass nameplates. Tap my email — it copies, no app, no friction.</p>
+      <div class="pegs">
+        <button class="peg peg-email" data-email="collinslinus16@gmail.com">
+          <span class="peg-label">EMAIL</span><span class="peg-value">collinslinus16@gmail.com</span>
+        </button>
+        <a class="peg" href="https://github.com/collinslinus16" target="_blank" rel="noopener"><span class="peg-label">GITHUB</span><span class="peg-value">collinslinus16</span></a>
+        <a class="peg" href="https://www.linkedin.com/in/collin-bachwa" target="_blank" rel="noopener"><span class="peg-label">LINKEDIN</span><span class="peg-value">collin-bachwa</span></a>
+        <a class="peg" href="https://www.instagram.com/collin_b17" target="_blank" rel="noopener"><span class="peg-label">INSTAGRAM</span><span class="peg-value">@collin_b17</span></a>
+        <a class="peg" href="https://seamly.art/ambassadors" target="_blank" rel="noopener"><span class="peg-label">AMBASSADOR</span><span class="peg-value">@seamly.art</span></a>
+        <a class="peg" href="https://www.youtube.com/@Damari.1" target="_blank" rel="noopener"><span class="peg-label">YOUTUBE</span><span class="peg-value">@Damari.1</span></a>
+        <a class="peg" href="https://x.com/willcoll5awx" target="_blank" rel="noopener"><span class="peg-label">X</span><span class="peg-value">@willcoll5awx</span></a>
+      </div>
+      <p style="margin-top:16px;color:#cfc9b8;font-size:14px">Fastest reply: email. I check it every day.</p>
+    </div>
+  </div>
+  <div class="room-man"></div>
+  <button class="cdback">&larr; cd .. &middot; Back to the Hall</button>
+</section>
+
+<!-- ================= 8 · Playable Resume — arcade to PDF ================= -->
+<section class="room" data-room="resume">
+  <div class="room-bg" style="background:linear-gradient(160deg,#1d2b1d,#101a10 60%,#0c140c)"></div>
+  <div class="room-frame"></div>
+  <div class="room-tag">~/playable-resume</div>
+  <div class="room-body">
+    <div class="room-card">
+      <h2><span class="path">~/playable-resume</span>Playable Resume</h2>
+      <p>Drag the stick man across the platforms and collect the six orbs. The full Resume Snapshot is below — no email, no gate, nothing to unlock.</p>
+      <div id="gameBox"><canvas id="gameCanvas"></canvas></div>
+      <p class="game-hint">Drag the little man · or use arrow keys · <span id="gameDone">0 of 6 orbs collected.</span></p>
+      <a class="btn" href="resume.pdf" target="_blank" rel="noopener">Skip &amp; Grab PDF</a>
+      <h3 style="margin-top:26px">Resume Snapshot — live</h3>
+      <div class="snap">
+        <div class="snap-item" data-orb="Education"><b>Education</b><span>Computer Systems Technician (T141) · GPA 3.76 / 4.0 · Class of 2028</span></div>
+        <div class="snap-item" data-orb="Results"><b>Results</b><span>Fall 2026: COMM 2000 A+ · COMP 1234 A · COMP 1151 A− · COMP 1236 B · MATH 1162 A · COMP 1238 A</span></div>
+        <div class="snap-item" data-orb="Experience"><b>Experience</b><span>Welcome Desk Student Ambassador · Retail Assistant, E&amp;C Luxe (Apr–Dec 2025) · Procurement Apprentice, LALCE</span></div>
+        <div class="snap-item" data-orb="Projects"><b>Projects</b><span>ATLAS · CALEL AI · Hand Figure Filter · Angel Collection online shop · this portfolio</span></div>
+        <div class="snap-item" data-orb="Creator Work"><b>Creator Work</b><span>Ambassador at @seamly.art · Campus Creator · Logitech Digital Nomad setup</span></div>
+        <div class="snap-item" data-orb="Direction"><b>Direction</b><span>Summer 2027 · full-time · Toronto — IT Support · Cloud &amp; Systems · Cybersecurity · Web &amp; Full-Stack</span></div>
+      </div>
+      <p style="margin-top:16px"><b>Contact:</b> collinslinus16@gmail.com · github.com/collinslinus16 · @collin_b17</p>
+      <a class="btn" href="resume.pdf" target="_blank" rel="noopener">Download the PDF resume</a>
+    </div>
+  </div>
+  <div class="room-man"></div>
+  <button class="cdback">&larr; cd .. &middot; Back to the Hall</button>
+</section>
+
+<!-- ================= 9 · GitHub — green glass tile wall ================= -->
+<section class="room" data-room="github">
+  <div class="room-bg" style="background:linear-gradient(160deg,#0d1f14,#0a140d 60%,#070d08)"></div>
+  <div class="room-frame"></div>
+  <div class="room-tag">~/github</div>
+  <div class="room-body">
+    <div class="room-card">
+      <h2><span class="path">~/github</span>GitHub — the Activity Wall</h2>
+      <p class="gh-total" id="ghTotal"></p>
+      <div class="gh-grid" id="ghGrid"></div>
+      <p class="gh-readout" id="ghReadout">Tap a square to see its day.</p>
+      <div class="gh-legend">Less <i style="background:#ebedf0"></i><i style="background:#9be9a8"></i><i style="background:#40c463"></i><i style="background:#30a14e"></i><i style="background:#216e39"></i> More</div>
+      <h3 style="margin-top:26px">Pinned repos</h3>
+      <div class="repos">
+        <div class="repo"><a href="https://github.com/collinslinus16/atlas-app" target="_blank" rel="noopener">atlas-app ↗</a><p>ATLAS — my local-AI project.</p><span>HTML · pushed Nov 12, 2026</span></div>
+        <div class="repo"><a href="https://github.com/collinslinus16/collin-portfolio" target="_blank" rel="noopener">collin-portfolio ↗</a><p>This portfolio — the drivable 3D world and this front page.</p><span>HTML · pushed Dec 30, 2026</span></div>
+        <div class="repo"><a href="https://github.com/collinslinus16/mynotes" target="_blank" rel="noopener">mynotes ↗</a><p>My notes.</p><span>pushed Oct 15, 2026</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="room-man"></div>
+  <button class="cdback">&larr; cd .. &middot; Back to the Hall</button>
+</section>
+
+<!-- ================= 10 · My Brain — minimal ================= -->
+<section class="room" data-room="brain">
+  <div class="room-bg" style="background:linear-gradient(160deg,#191919,#101010 60%,#0a0a0a)"></div>
+  <div class="room-frame"></div>
+  <div class="room-tag">~/brain</div>
+  <div class="room-body">
+    <div class="room-card" style="max-width:620px">
+      <h2><span class="path">~/brain</span>My Brain</h2>
+      <div class="player">
+        <img src="assets/bengicela.jpg" alt="Bengicela (feat. JAZZWRLD) cover art">
+        <div class="meta">
+          <b>Bengicela (feat. JAZZWRLD)</b>
+          <span>MaWhoo, GL_Ceejay &amp; Thukuthela<br>30-second preview · full song on Apple Music</span>
+          <br><button class="playbtn" id="brainPlay">⏸ Pause</button>
+        </div>
+      </div>
+      <div class="progress"><i id="brainProgress"></i></div>
+      <canvas id="viz"></canvas>
+      <p style="margin-top:14px"><a href="https://music.apple.com/us/album/bengicela-feat-jazzwrld/1817441454?i=1817441744&amp;uo=4" target="_blank" rel="noopener">Full song — Apple Music ↗</a></p>
+    </div>
+    <div class="room-card" style="max-width:620px;text-align:center">
+      <p style="font-size:19px;color:#e6e1d3">“Intentionally empty — space reserved for what I build next.”</p>
+    </div>
+  </div>
+  <div class="room-man"></div>
+  <button class="cdback">&larr; cd .. &middot; Back to the Hall</button>
+</section>
+
+<script type="module" src="app.js"></script>
+<script type="module" src="hall3d.js"></script>
+</body>
+</html>
